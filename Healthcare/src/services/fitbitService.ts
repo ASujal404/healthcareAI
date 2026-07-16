@@ -4,7 +4,7 @@ import axios from 'axios';
 const FITBIT_CLIENT_ID = import.meta.env.VITE_FITBIT_CLIENT_ID;
 const FITBIT_REDIRECT_URI = import.meta.env.VITE_FITBIT_REDIRECT_URI;
 // Use proxy server instead of direct API calls
-const FITBIT_API_BASE = 'https://healthcarefinal-1.onrender.com/api/fitbit';
+const FITBIT_API_BASE = 'http://localhost:3001/api/fitbit';
 
 // Scopes needed for health data
 // Note: HRV, SpO2, and breathing rate may require Fitbit Premium subscription

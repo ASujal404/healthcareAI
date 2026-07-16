@@ -1,10 +1,8 @@
 from flask import Flask, render_template, request, jsonify
 from flask_cors import CORS
-from langchain_groq import ChatGroq
-from langchain.chains import RetrievalQA
-from langchain.prompts import PromptTemplate
-from src.helper import download_gemini_embeddings, load_vectorstore
-from src.prompt import prompt_template
+from sentence_transformers import SentenceTransformer
+from pinecone import Pinecone
+from groq import Groq
 import os
 from dotenv import load_dotenv
 
@@ -14,32 +12,41 @@ load_dotenv()
 app = Flask(__name__)
 CORS(app)
 
-# Initialize embeddings and vector store
-embeddings = download_gemini_embeddings()
-vectorstore = load_vectorstore(embeddings, index_name="medical-chatbot")
+# Initialize embeddings model
+print("Loading SentenceTransformer model...")
+embeddings_model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+print("SentenceTransformer loaded.")
 
-# Initialize Groq LLM (Fast, Stable, Generous Free Tier!)
-llm = ChatGroq(
-    model="llama-3.1-8b-instant",
-    groq_api_key=os.environ.get("GROQ_API_KEY"),
-    temperature=0.3,
-    max_tokens=512
-)
+# Initialize Pinecone client
+PINECONE_API_KEY = os.environ.get("PINECONE_API_KEY")
+pinecone_index = None
 
-# Create prompt template
-PROMPT = PromptTemplate(
-    template=prompt_template,
-    input_variables=["context", "question"]
-)
+if PINECONE_API_KEY:
+    try:
+        pc = Pinecone(api_key=PINECONE_API_KEY)
+        # Verify index exists
+        existing_indexes = [index.name for index in pc.list_indexes()]
+        if "medical-chatbot" in existing_indexes:
+            pinecone_index = pc.Index("medical-chatbot")
+            print("Pinecone index 'medical-chatbot' loaded successfully.")
+        else:
+            print("WARNING: Pinecone index 'medical-chatbot' does not exist yet. Please run store_index.py if you have a valid Pinecone key.")
+    except Exception as e:
+        print(f"WARNING: Failed to connect to Pinecone: {e}")
+else:
+    print("WARNING: PINECONE_API_KEY is not set. Chatbot will run in fallback search mode.")
 
-# Create retrieval chain
-qa_chain = RetrievalQA.from_chain_type(
-    llm=llm,
-    chain_type="stuff",
-    retriever=vectorstore.as_retriever(search_kwargs={"k": 3}),
-    return_source_documents=True,
-    chain_type_kwargs={"prompt": PROMPT}
-)
+# Initialize Groq client
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
+groq_client = None
+if GROQ_API_KEY:
+    try:
+        groq_client = Groq(api_key=GROQ_API_KEY)
+        print("Groq client initialized successfully.")
+    except Exception as e:
+        print(f"WARNING: Failed to initialize Groq: {e}")
+else:
+    print("WARNING: GROQ_API_KEY is not set.")
 
 @app.route('/')
 def index():
@@ -62,36 +69,71 @@ def chat():
         
         print(f"Received question: {user_message}")
         
-        # Get response from RAG chain
-        # Try new API first, fall back to old API if needed
-        try:
-            result = qa_chain.invoke({"query": user_message})
-        except Exception as invoke_error:
-            print(f"invoke() failed, trying __call__(): {invoke_error}")
-            result = qa_chain({"query": user_message})
+        # Step 1: Retrieve context from Pinecone (if available)
+        contexts = []
+        if pinecone_index:
+            try:
+                # Embed query
+                query_vector = embeddings_model.encode(user_message).tolist()
+                
+                # Query Pinecone
+                results = pinecone_index.query(
+                    vector=query_vector,
+                    top_k=3,
+                    include_metadata=True
+                )
+                
+                for match in results.get("matches", []):
+                    if "metadata" in match and "text" in match["metadata"]:
+                        contexts.append(match["metadata"]["text"])
+            except Exception as pinecone_err:
+                print(f"Pinecone query error: {pinecone_err}")
+                
+        # Step 2: Call LLM (Groq)
+        if groq_client:
+            try:
+                context_str = "\n\n".join(contexts) if contexts else "No additional medical context retrieved."
+                system_prompt = (
+                    "You are an expert medical AI assistant. Use the following context pieces of information "
+                    "to answer the user's question. If you do not know the answer, say you do not know. "
+                    "Always include a friendly disclaimer that this is AI-assisted diagnostic advice and "
+                    "should be verified by a doctor.\n\n"
+                    f"Context:\n{context_str}"
+                )
+                
+                chat_completion = groq_client.chat.completions.create(
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_message}
+                    ],
+                    model="llama-3.1-8b-instant",
+                    temperature=0.3,
+                    max_tokens=512
+                )
+                bot_response = chat_completion.choices[0].message.content
+            except Exception as groq_err:
+                print(f"Groq generation error: {groq_err}")
+                bot_response = f"Sorry, I encountered an error generating a response from Groq: {groq_err}"
+        else:
+            # Local fallback response if Groq is not set up
+            bot_response = (
+                "Hello! This is a local mock response. To get real medical AI advice, "
+                "please ensure your GROQ_API_KEY is configured in your .env file."
+            )
+            if contexts:
+                bot_response += f"\n\nRetrieved context: {contexts[0][:200]}..."
         
-        bot_response = result["result"]
         print(f"Generated response: {bot_response[:100]}...")
-        
         return jsonify({
             "response": bot_response,
             "success": True
         })
-    
+        
     except Exception as e:
         import traceback
         error_details = traceback.format_exc()
         print(f"Error processing request: {str(e)}")
         print(f"Full traceback:\n{error_details}")
-        
-        # Check if it's a quota error
-        error_message = str(e)
-        if "429" in error_message or "quota" in error_message.lower():
-            return jsonify({
-                "error": "API quota exceeded. You've reached the daily limit for the Gemini embedding API. Please wait 24 hours or upgrade your API plan.",
-                "success": False,
-                "error_type": "quota_exceeded"
-            }), 429
         
         return jsonify({
             "error": f"An error occurred: {str(e)}",
@@ -99,6 +141,5 @@ def chat():
         }), 500
 
 if __name__ == '__main__':
-    print("Starting Medical Chatbot...")
-    print("Make sure you have run 'python store_index.py' first to generate embeddings")
+    print("Starting Medical Chatbot on port 5000...")
     app.run(debug=True, host='0.0.0.0', port=5000)

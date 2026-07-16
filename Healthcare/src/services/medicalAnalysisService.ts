@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const API_BASE_URL = 'https://healthcarefinal-qxvr.onrender.com/api';
+const API_BASE_URL = 'http://localhost:3002/api';
 
 export interface AnalysisResponse {
     success: boolean;

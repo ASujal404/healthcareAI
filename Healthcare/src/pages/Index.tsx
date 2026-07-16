@@ -50,14 +50,6 @@ const features = [
     path: "/report-scanning",
     gradient: "gradient-primary",
   },
-
-  {
-    icon: Watch,
-    title: "Health Prediction",
-    description: "Analyze wearable data for preventive health insights.",
-    path: "/health-prediction",
-    gradient: "bg-success",
-  },
   {
     icon: Mic,
     title: "Voice Consultation",

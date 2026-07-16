@@ -32,7 +32,6 @@ const menuItems = [
   { icon: MessageSquare, label: "Medical Q&A", path: "/chatbot" },
   { icon: ScanLine, label: "Skin Detection", path: "/skin-detection" },
   { icon: FileText, label: "Report Scanning", path: "/report-scanning" },
-  { icon: Watch, label: "Health Prediction", path: "/health-prediction" },
   { icon: Mic, label: "Voice Consultation", path: "/voice-consultation" },
   { icon: Database, label: "Health Records", path: "/health-records" },
   { icon: Bell, label: "Alerts", path: "/alerts" },
